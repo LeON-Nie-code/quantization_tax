@@ -1,0 +1,40 @@
+# 完整实验配置
+
+experiment:
+  name: "full_quantization_tax"
+  description: "Complete experiment with multiple models and quantization methods"
+  output_dir: "outputs/results/full"
+
+models:
+  - name: "llama-3.1-8b"
+    quantization_methods: ["fp16", "int8", "nf4"]
+  - name: "qwen-2.5-7b"
+    quantization_methods: ["fp16", "int8", "nf4"]
+
+data:
+  type: "stack"
+  depth_list: [2, 4, 6, 8, 10, 12, 15, 20, 25]
+  samples_per_depth: 100
+  seed: 42
+  num_range: [1, 20]
+  data_path: "data/synthetic/stack_full.jsonl"
+
+inference:
+  batch_size: 1
+  max_new_tokens: 512
+  temperature: 0.7
+  top_p: 0.9
+  collect_hidden_states: false
+
+evaluation:
+  save_results: true
+  save_per_sample: true
+  plot_results: true
+
+analysis:
+  hidden_states_comparison: true
+  reference_model: "llama-3.1-8b"  # FP16作为参考
+  reference_quantization: "fp16"
+  num_samples_for_analysis: 20
+
+device: "auto"
