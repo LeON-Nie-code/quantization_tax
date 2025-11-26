@@ -8,6 +8,7 @@ import torch
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
+    AutoConfig,
     BitsAndBytesConfig,
 )
 import logging
@@ -78,14 +79,72 @@ class ModelLoader:
         logger.info(f"Quantization method: {quantization_method.value}")
         
         # 加载tokenizer
-        tokenizer = AutoTokenizer.from_pretrained(
-            model_path,
-            trust_remote_code=True,
-            padding_side="left"
-        )
+        tokenizer = None
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(
+                model_path,
+                trust_remote_code=True,
+                padding_side="left"
+            )
+        except (AttributeError, TypeError, ValueError) as e:
+            logger.warning(f"Failed to load tokenizer with trust_remote_code=True: {e}")
+            
+            try:
+                logger.info("Retrying tokenizer load without trust_remote_code...")
+                tokenizer = AutoTokenizer.from_pretrained(
+                    model_path,
+                    trust_remote_code=False,
+                    padding_side="left"
+                )
+            except Exception as e2:
+                logger.warning(f"Failed to load tokenizer without trust_remote_code: {e2}")
+                
+                try:
+                    logger.info("Retrying tokenizer load with use_fast=False...")
+                    tokenizer = AutoTokenizer.from_pretrained(
+                        model_path,
+                        use_fast=False,
+                        padding_side="left"
+                    )
+                except Exception as e3:
+                     logger.warning(f"Standard loading failed: {e3}. Trying direct PreTrainedTokenizerFast...")
+                     from transformers import PreTrainedTokenizerFast
+                     try:
+                         tokenizer = PreTrainedTokenizerFast(
+                             tokenizer_file=f"{model_path}/tokenizer.json",
+                             padding_side="left"
+                         )
+                         # 尝试设置 EOS token
+                         if not tokenizer.eos_token:
+                            vocab = tokenizer.get_vocab()
+                            if "<|eot_id|>" in vocab:
+                                tokenizer.eos_token = "<|eot_id|>"
+                            elif "<|end_of_text|>" in vocab:
+                                tokenizer.eos_token = "<|end_of_text|>"
+                         
+                         # 设置 PAD token
+                         if not tokenizer.pad_token and tokenizer.eos_token:
+                             tokenizer.pad_token = tokenizer.eos_token
+                             
+                     except Exception as e4:
+                         logger.error(f"All attempts failed. Last: {e4}")
+                         raise
         
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
+            
+        # 针对 Llama 3 的特殊处理
+        # 确保 pad_token_id 是正确的 (通常是 128001 <|end_of_text|>)
+        if "llama-3" in model_path.lower() or "Llama-3" in model_path:
+             try:
+                 # 检查 <|end_of_text|>
+                 if hasattr(tokenizer, "convert_tokens_to_ids"):
+                     eot_id = tokenizer.convert_tokens_to_ids("<|end_of_text|>")
+                     if isinstance(eot_id, int):
+                         tokenizer.pad_token = "<|end_of_text|>"
+                         tokenizer.pad_token_id = eot_id
+             except:
+                 pass
         
         # 根据量化方法加载模型
         if quantization_method == QuantizationMethod.FP16:
@@ -111,10 +170,16 @@ class ModelLoader:
         return model, tokenizer
     
     def _load_fp16(self, model_path: str, **kwargs) -> AutoModelForCausalLM:
-        """加载FP16模型"""
+        """加载FP16模型 (如果支持BF16则使用BF16)"""
+        # 检查是否支持BF16
+        dtype = torch.float16
+        if torch.cuda.is_available() and torch.cuda.is_bf16_supported():
+            dtype = torch.bfloat16
+            logger.info("BF16 is supported, using torch.bfloat16 instead of torch.float16")
+            
         model = AutoModelForCausalLM.from_pretrained(
             model_path,
-            torch_dtype=torch.float16,
+            torch_dtype=dtype,
             device_map=self.device if self.device != "cpu" else None,
             trust_remote_code=True,
             **kwargs

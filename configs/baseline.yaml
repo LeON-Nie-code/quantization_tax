@@ -6,7 +6,8 @@ experiment:
   output_dir: "outputs/results/baseline"
 
 model:
-  name: "llama-3.1-8b"  # 或 "meta-llama/Llama-3.1-8B-Instruct"
+  # name: "/data0/models/Llama-3.1-8B-Instruct"  # 使用本地模型路径
+  name: "/data0/models/Llama-3.1-8B-Instruct"  # 使用本地模型路径
   quantization_methods:
     - "fp16"
     - "int8"
@@ -21,8 +22,8 @@ data:
   data_path: "data/synthetic/stack_baseline.jsonl"
 
 inference:
-  batch_size: 1
-  max_new_tokens: 512
+  batch_size: 32  # 增加批次大小以利用 H200 显存
+  max_new_tokens: 1024
   temperature: 0.7
   top_p: 0.9
   collect_hidden_states: false

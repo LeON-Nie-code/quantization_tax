@@ -23,6 +23,7 @@ class InferenceEngine:
         max_new_tokens: int = 512,
         temperature: float = 0.7,
         top_p: float = 0.9,
+        repetition_penalty: float = 1.1,
         collect_hidden_states: bool = False
     ):
         """
@@ -35,6 +36,7 @@ class InferenceEngine:
             max_new_tokens: 最大生成token数
             temperature: 温度参数
             top_p: nucleus sampling参数
+            repetition_penalty: 重复惩罚参数
             collect_hidden_states: 是否收集hidden states
         """
         self.model = model
@@ -45,6 +47,7 @@ class InferenceEngine:
         self.max_new_tokens = max_new_tokens
         self.temperature = temperature
         self.top_p = top_p
+        self.repetition_penalty = repetition_penalty
         self.collect_hidden_states = collect_hidden_states
         
         logger.info(f"InferenceEngine initialized on {self.device}")
@@ -96,18 +99,49 @@ class InferenceEngine:
         Returns:
             生成结果
         """
+        # 应用 chat template (如果模型支持)
+        processed_prompts = prompts
+        if hasattr(self.tokenizer, "apply_chat_template") and self.tokenizer.chat_template:
+            try:
+                processed_prompts = []
+                for p in prompts:
+                    messages = [{"role": "user", "content": p}]
+                    chat_p = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+                    processed_prompts.append(chat_p)
+            except Exception as e:
+                logger.warning(f"Failed to apply chat template: {e}")
+                processed_prompts = prompts
+
         # Tokenize
         inputs = self.tokenizer(
-            prompts,
+            processed_prompts,
             return_tensors="pt",
             padding=True,
             truncation=True,
             max_length=2048
         )
         
+        # 移除 token_type_ids 如果存在，因为许多因果语言模型不支持它
+        if 'token_type_ids' in inputs:
+            del inputs['token_type_ids']
+        
         if self.device != "cpu":
             inputs = {k: v.to(self.device) for k, v in inputs.items()}
         
+        # 构建停止词列表
+        terminators = [self.tokenizer.eos_token_id]
+        # 添加 Llama 3 特有的停止词
+        if hasattr(self.tokenizer, "convert_tokens_to_ids"):
+            for token in ["<|eot_id|>", "<|end_of_text|>"]:
+                try:
+                    tid = self.tokenizer.convert_tokens_to_ids(token)
+                    if tid is not None:
+                        terminators.append(tid)
+                except:
+                    pass
+        # 去重并过滤 None
+        terminators = list(set([t for t in terminators if t is not None]))
+
         # Generate
         with torch.no_grad():
             outputs = self.model.generate(
@@ -115,9 +149,10 @@ class InferenceEngine:
                 max_new_tokens=self.max_new_tokens,
                 temperature=self.temperature,
                 top_p=self.top_p,
+                repetition_penalty=self.repetition_penalty,
                 do_sample=True if self.temperature > 0 else False,
                 pad_token_id=self.tokenizer.pad_token_id,
-                eos_token_id=self.tokenizer.eos_token_id,
+                eos_token_id=terminators,
                 output_hidden_states=return_hidden_states,
                 return_dict_in_generate=return_hidden_states
             )
@@ -182,6 +217,10 @@ class InferenceEngine:
             max_length=2048
         )
         
+        # 移除 token_type_ids 如果存在
+        if 'token_type_ids' in inputs:
+            del inputs['token_type_ids']
+        
         ref_inputs = reference_tokenizer(
             prompt,
             return_tensors="pt",
@@ -189,6 +228,10 @@ class InferenceEngine:
             truncation=True,
             max_length=2048
         )
+        
+        # 移除 token_type_ids 如果存在
+        if 'token_type_ids' in ref_inputs:
+            del ref_inputs['token_type_ids']
         
         if self.device != "cpu":
             inputs = {k: v.to(self.device) for k, v in inputs.items()}

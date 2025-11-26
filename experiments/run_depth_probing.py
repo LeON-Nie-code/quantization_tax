@@ -75,7 +75,8 @@ def run_single_experiment(
         device=config.get('device', 'auto'),
         max_new_tokens=inference_config.get('max_new_tokens', 512),
         temperature=inference_config.get('temperature', 0.7),
-        top_p=inference_config.get('top_p', 0.9)
+        top_p=inference_config.get('top_p', 0.9),
+        repetition_penalty=inference_config.get('repetition_penalty', 1.1)
     )
     
     # 推理
@@ -129,6 +130,18 @@ def main():
         default="configs/baseline.yaml",
         help="Config file path"
     )
+    parser.add_argument(
+        "--model_filter",
+        type=str,
+        default=None,
+        help="Filter models by name (substring match)"
+    )
+    parser.add_argument(
+        "--quant_filter",
+        type=str,
+        default=None,
+        help="Filter quantization methods (substring match)"
+    )
     
     args = parser.parse_args()
     
@@ -159,9 +172,18 @@ def main():
     
     for model_config in model_configs:
         model_name = model_config['name']
+        
+        # 过滤模型
+        if args.model_filter and args.model_filter not in model_name:
+            continue
+            
         quant_methods = model_config['quantization_methods']
         
         for quant_method in quant_methods:
+            # 过滤量化方法
+            if args.quant_filter and args.quant_filter not in quant_method:
+                continue
+                
             result = run_single_experiment(
                 model_name=model_name,
                 quant_method=quant_method,

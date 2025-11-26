@@ -1,0 +1,36 @@
+# 快速测试配置 - 测试本地模型
+
+experiment:
+  name: "test_local_models"
+  description: "Quick test for local Llama-3.1-8B and Qwen3-8B models"
+  output_dir: "outputs/results/test"
+
+models:
+  - name: "/data0/models/Llama-3.1-8B-Instruct"
+    quantization_methods: ["fp16"]  # 先只测试fp16，确保模型可用
+  - name: "/data0/models/qwen3-8b/Qwen/Qwen3-8B"
+    quantization_methods: ["fp16"]  # 先只测试fp16，确保模型可用
+
+data:
+  type: "stack"
+  depth_list: [2, 4]  # 减少深度用于快速测试
+  samples_per_depth: 2  # 极少量样本
+  seed: 42
+  num_range: [1, 20]
+  data_path: "data/synthetic/stack_test_mini.jsonl"
+
+inference:
+  batch_size: 1
+  max_new_tokens: 1024  # 增加长度以适应思维链
+  temperature: 0.7
+  top_p: 0.9
+  repetition_penalty: 1.1
+  collect_hidden_states: false
+
+evaluation:
+  save_results: true
+  save_per_sample: true
+  plot_results: true
+
+device: "auto"  # 自动检测CUDA
+
